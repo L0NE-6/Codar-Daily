@@ -32,8 +32,13 @@ import requests
 PROVIDER = "codar"
 VERSION = "1.0.0"
 DEFAULT_BASE_URL = "https://api.kuaipaper.com"
+DEFAULT_GATEWAY_BASE_URL = "https://api.claw.speedai.com"
 STATUS_PATH = "/v1/daily-sign/status"
 CLAIM_PATH = "/v1/daily-sign"
+ACTIVITY_FREE_MODEL_PATH = "/api/codar/activities/free-model"
+ACTIVITY_FREE_MODEL_CLAIM_PATH = "/api/codar/activities/free-model/claim"
+ACTIVITY_INVITE_MODEL_PATH = "/api/codar/activities/invite-model"
+ACTIVITY_INVITE_MODEL_CLAIM_PATH = "/api/codar/activities/invite-model/claim"
 USER_AGENT = "node"
 
 TOKENS_ENV = "CODAR_TOKENS"
@@ -792,6 +797,213 @@ def _extract_credit(payload: Any) -> Optional[float]:
     return None
 
 
+def _activity_payload(payload: Any) -> Mapping[str, Any]:
+    """Unwrap the vendor's envelope chain and return the innermost object."""
+    node: Any = payload
+    last: Mapping[str, Any] = {}
+    for _ in range(8):
+        if not isinstance(node, Mapping):
+            break
+        if node.get("success") is False:
+            return {}
+        code = node.get("code")
+        if code is not None:
+            number = _as_number(code)
+            if number is not None and number not in (0, 200):
+                return {}
+        last = node
+        nested = node.get("data")
+        if isinstance(nested, Mapping):
+            node = nested
+        else:
+            break
+    return last
+
+
+def _activity_refused(payload: Any) -> bool:
+    node: Any = payload
+    for _ in range(8):
+        if not isinstance(node, Mapping):
+            break
+        if node.get("success") is False:
+            return True
+        code = node.get("code")
+        if code is not None:
+            number = _as_number(code)
+            if number is not None and number not in (0, 200):
+                return True
+        node = node.get("data")
+    return False
+
+
+def _activity_request(
+    session: Any,
+    method: str,
+    path: str,
+    account: Mapping[str, Any],
+    gateway: str,
+    body: Optional[Mapping[str, Any]] = None,
+) -> tuple[Any, str]:
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "Go-http-client/1.1",
+        "Authorization": "Bearer " + str(account["token"]),
+    }
+    kwargs: dict[str, Any] = {
+        "headers": headers,
+        "timeout": REQUEST_TIMEOUT,
+        "allow_redirects": False,
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        kwargs["json"] = dict(body)
+    try:
+        response = session.request(method, gateway + path, **kwargs)
+    except Exception as exc:
+        return None, _safe_message(exc, account.get("secrets", ()))
+    status = int(getattr(response, "status_code", 0) or 0)
+    if status == 429:
+        return None, "请求被限流（HTTP 429）"
+    if status in (401, 403):
+        return None, "登录已过期或凭据无效（HTTP %d）" % status
+    if not 200 <= status < 300:
+        return None, "活动接口返回 HTTP %d" % status
+    try:
+        return response.json(), ""
+    except Exception:
+        return None, "活动接口未返回 JSON"
+
+
+def _claim_activities(session: Any, account: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """领取科搭活动中心里可自动领取的免费模型活动（best-effort）。
+
+    - free-model：新用户/限时免费模型，status=available 时 POST claim（无 body）。
+    - invite-model：邀请解锁免费模型，status=available 时 POST claim
+      {"activity_id": ...}。
+    """
+    gateway = (
+        os.getenv("CODAR_GATEWAY_BASE", "").strip().rstrip("/")
+        or DEFAULT_GATEWAY_BASE_URL
+    )
+    results: list[dict[str, Any]] = []
+
+    payload, error = _activity_request(
+        session, "GET", ACTIVITY_FREE_MODEL_PATH, account, gateway
+    )
+    if error:
+        results.append({"name": "free-model", "result": "failed", "message": error})
+    else:
+        data = _activity_payload(payload)
+        status = str(data.get("status") or "").strip().lower()
+        activity_id = data.get("activity_id")
+        if status == "available" and activity_id not in (None, ""):
+            claim_payload, claim_error = _activity_request(
+                session, "POST", ACTIVITY_FREE_MODEL_CLAIM_PATH, account, gateway
+            )
+            if claim_error:
+                results.append(
+                    {"name": "free-model", "result": "failed", "message": claim_error}
+                )
+            elif _activity_refused(claim_payload):
+                results.append(
+                    {"name": "free-model", "result": "failed", "message": "领取被拒绝"}
+                )
+            else:
+                results.append(
+                    {"name": "free-model", "result": "claimed", "message": "已领取免费模型"}
+                )
+        elif status == "claimed":
+            results.append(
+                {"name": "free-model", "result": "already", "message": "免费模型已领取"}
+            )
+        elif status == "expired":
+            results.append(
+                {"name": "free-model", "result": "expired", "message": "免费模型活动已结束"}
+            )
+        else:
+            results.append(
+                {
+                    "name": "free-model",
+                    "result": "unavailable",
+                    "message": "当前没有可领取的免费模型活动",
+                }
+            )
+
+    payload, error = _activity_request(
+        session, "GET", ACTIVITY_INVITE_MODEL_PATH, account, gateway
+    )
+    if error:
+        results.append({"name": "invite-model", "result": "failed", "message": error})
+    else:
+        data = _activity_payload(payload)
+        status = str(data.get("status") or "").strip().lower()
+        activity_id = data.get("activity_id")
+        if status == "available" and activity_id not in (None, ""):
+            claim_payload, claim_error = _activity_request(
+                session,
+                "POST",
+                ACTIVITY_INVITE_MODEL_CLAIM_PATH,
+                account,
+                gateway,
+                {"activity_id": activity_id},
+            )
+            if claim_error:
+                results.append(
+                    {"name": "invite-model", "result": "failed", "message": claim_error}
+                )
+            elif _activity_refused(claim_payload):
+                results.append(
+                    {"name": "invite-model", "result": "failed", "message": "领取被拒绝"}
+                )
+            else:
+                results.append(
+                    {
+                        "name": "invite-model",
+                        "result": "claimed",
+                        "message": "已领取邀请解锁免费模型",
+                    }
+                )
+        elif status == "claimed":
+            results.append(
+                {"name": "invite-model", "result": "already", "message": "邀请免费模型已领取"}
+            )
+        elif status == "locked":
+            results.append(
+                {
+                    "name": "invite-model",
+                    "result": "locked",
+                    "message": "邀请人数不足，暂不可领取",
+                }
+            )
+        elif status == "expired":
+            results.append(
+                {"name": "invite-model", "result": "expired", "message": "邀请活动已结束"}
+            )
+        else:
+            results.append(
+                {
+                    "name": "invite-model",
+                    "result": "unavailable",
+                    "message": "当前没有可领取的邀请免费模型活动",
+                }
+            )
+    return results
+
+
+def _activity_summary(activities: Sequence[Mapping[str, Any]]) -> str:
+    parts = []
+    for item in activities:
+        name = str(item.get("name") or "")
+        result = str(item.get("result") or "")
+        if result == "claimed":
+            parts.append("%s 已领取" % name)
+        elif result in ("already", "locked", "expired", "unavailable"):
+            parts.append("%s %s" % (name, item.get("message") or result))
+        elif result == "failed":
+            parts.append("%s 失败" % name)
+    return "；".join(parts)
+
+
 def check_account(
     account: Mapping[str, Any],
     *,
@@ -800,6 +1012,7 @@ def check_account(
     sleep: Callable[[float], None] = time.sleep,
     readback_attempts: int = DEFAULT_READBACK_ATTEMPTS,
     readback_delay: float = DEFAULT_READBACK_DELAY,
+    claim_activities: bool = False,
 ) -> dict[str, Any]:
     """Process one account. All failures become a structured result."""
     try:
@@ -829,11 +1042,21 @@ def check_account(
         if initial_error is not None:
             return _failure_from_error(initial_error, prepared, initial.state)
         if initial.state == "signed":
-            return _result(
+            activities = (
+                _claim_activities(session, prepared)
+                if claim_activities and mode != "status"
+                else []
+            )
+            message = "服务端状态确认本轮已签到，未重复提交领取"
+            if activities:
+                summary = _activity_summary(activities)
+                if summary:
+                    message += "；" + summary
+            record = _result(
                 prepared,
                 "ALREADY_CLAIMED",
                 True,
-                "服务端状态确认本轮已签到，未重复提交领取",
+                message,
                 before_state="signed",
                 after_state="signed",
                 server_confirmed=True,
@@ -841,6 +1064,9 @@ def check_account(
                 http_status=initial.http_status,
                 retry_after=initial.retry_after,
             )
+            if activities:
+                record["activities"] = activities
+            return record
         if initial.state != "unsigned":
             return _result(
                 prepared,
@@ -906,12 +1132,21 @@ def check_account(
         credit = _extract_credit(claim_reply.payload) if claim_reply is not None else None
         if after.state == "signed":
             result = "ALREADY_CLAIMED" if claim_signal == "ALREADY" else "CLAIMED"
-            return _result(
+            activities = (
+                _claim_activities(session, prepared) if claim_activities else []
+            )
+            message = "服务端回读已确认本轮签到" + (
+                "；领取回执=已领取" if claim_signal == "ALREADY" else ""
+            )
+            if activities:
+                summary = _activity_summary(activities)
+                if summary:
+                    message += "；" + summary
+            record = _result(
                 prepared,
                 result,
                 True,
-                "服务端回读已确认本轮签到"
-                + ("；领取回执=已领取" if claim_signal == "ALREADY" else ""),
+                message,
                 before_state="unsigned",
                 after_state="signed",
                 server_confirmed=True,
@@ -921,6 +1156,9 @@ def check_account(
                 retry_after=after.retry_after,
                 credit=credit,
             )
+            if activities:
+                record["activities"] = activities
+            return record
 
         if after.state == "unsigned":
             if claim_signal == "SUCCESS":
@@ -1132,6 +1370,7 @@ def main(
             sleep=sleep,
             readback_attempts=attempts,
             readback_delay=delay,
+            claim_activities=(mode != "status"),
         )
         results.append(result)
         output(result)

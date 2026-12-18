@@ -549,5 +549,89 @@ class CodarDailyTests(unittest.TestCase):
         self.assertIn("b35b163d01fc3effb30ae40a012fd657fdc0a54d", text)
 
 
+    def test_claim_activities_after_signin(self):
+        session = FakeSession(
+            {
+                MODULE.STATUS_PATH: [
+                    FakeResponse(payload={"code": 200, "data": {"isSigned": True}})
+                ],
+                MODULE.ACTIVITY_FREE_MODEL_PATH: [
+                    FakeResponse(
+                        payload={
+                            "success": True,
+                            "data": {"status": "available", "activity_id": "free-1"},
+                        }
+                    )
+                ],
+                MODULE.ACTIVITY_FREE_MODEL_CLAIM_PATH: [
+                    FakeResponse(payload={"success": True})
+                ],
+                MODULE.ACTIVITY_INVITE_MODEL_PATH: [
+                    FakeResponse(
+                        payload={
+                            "success": True,
+                            "data": {"status": "locked", "required_invites": 3},
+                        }
+                    )
+                ],
+            }
+        )
+        result = MODULE.check_account(
+            self.account(),
+            session_factory=lambda: session,
+            claim_activities=True,
+        )
+        self.assertEqual("ALREADY_CLAIMED", result["result"])
+        activities = result.get("activities") or []
+        self.assertEqual(activities[0]["name"], "free-model")
+        self.assertEqual(activities[0]["result"], "claimed")
+        self.assertEqual(activities[1]["name"], "invite-model")
+        self.assertEqual(activities[1]["result"], "locked")
+        self.assertTrue(
+            any(
+                call["method"] == "POST"
+                and call["url"].endswith(MODULE.ACTIVITY_FREE_MODEL_CLAIM_PATH)
+                for call in session.calls
+            )
+        )
+
+    def test_claim_invite_model_activity_sends_activity_id(self):
+        session = FakeSession(
+            {
+                MODULE.STATUS_PATH: [
+                    FakeResponse(payload={"code": 200, "data": {"isSigned": True}})
+                ],
+                MODULE.ACTIVITY_FREE_MODEL_PATH: [
+                    FakeResponse(
+                        payload={"success": True, "data": {"status": "claimed"}}
+                    )
+                ],
+                MODULE.ACTIVITY_INVITE_MODEL_PATH: [
+                    FakeResponse(
+                        payload={
+                            "success": True,
+                            "data": {"status": "available", "activity_id": "inv-9"},
+                        }
+                    )
+                ],
+                MODULE.ACTIVITY_INVITE_MODEL_CLAIM_PATH: [
+                    FakeResponse(payload={"success": True})
+                ],
+            }
+        )
+        result = MODULE.check_account(
+            self.account(),
+            session_factory=lambda: session,
+            claim_activities=True,
+        )
+        self.assertEqual("ALREADY_CLAIMED", result["result"])
+        invite_call = next(
+            call
+            for call in session.calls
+            if call["url"].endswith(MODULE.ACTIVITY_INVITE_MODEL_CLAIM_PATH)
+        )
+        self.assertEqual(invite_call["json"], {"activity_id": "inv-9"})
+
+
 if __name__ == "__main__":
     unittest.main()
