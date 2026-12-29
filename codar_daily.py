@@ -30,7 +30,7 @@ import requests
 
 
 PROVIDER = "codar"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 DEFAULT_BASE_URL = "https://api.kuaipaper.com"
 DEFAULT_GATEWAY_BASE_URL = "https://api.claw.speedai.com"
 STATUS_PATH = "/v1/daily-sign/status"
@@ -39,7 +39,10 @@ ACTIVITY_FREE_MODEL_PATH = "/api/codar/activities/free-model"
 ACTIVITY_FREE_MODEL_CLAIM_PATH = "/api/codar/activities/free-model/claim"
 ACTIVITY_INVITE_MODEL_PATH = "/api/codar/activities/invite-model"
 ACTIVITY_INVITE_MODEL_CLAIM_PATH = "/api/codar/activities/invite-model/claim"
-USER_AGENT = "node"
+# 官方桌面端 sidecar 走 Go 传输：api.kuaipaper.com（账号/签到面）为 HTTP/2
+# （Go-http-client/2.0）；活动面 api.claw.speedai.com 为 HTTP/1.1（见 ACTIVITY_UA）。
+USER_AGENT = "Go-http-client/2.0"
+ACTIVITY_UA = "Go-http-client/1.1"
 
 TOKENS_ENV = "CODAR_TOKENS"
 TOKEN_ENV = "CODAR_TOKEN"
@@ -846,7 +849,7 @@ def _activity_request(
 ) -> tuple[Any, str]:
     headers = {
         "Accept": "application/json",
-        "User-Agent": "Go-http-client/1.1",
+        "User-Agent": ACTIVITY_UA,
         "Authorization": "Bearer " + str(account["token"]),
     }
     kwargs: dict[str, Any] = {

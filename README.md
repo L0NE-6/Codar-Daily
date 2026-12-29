@@ -6,7 +6,7 @@
 
 **科搭每日签到 · 多账号 · 滚动 24 小时窗口 · 严格服务端回读**
 
-> 当前版本：**v1.0.0**（2026-11-24） · 单文件自包含 · 不把 HTTP 200 或领取回执当成最终成功
+> 当前版本：**v1.0.1**（2026-12-29） · 活动中心领取 + 账号面 Go-http-client/2.0 指纹 · 不把 HTTP 200 或领取回执当成最终成功
 
 [简体中文](README.md) · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
@@ -466,7 +466,7 @@ Codar-Daily/
 
 ## 📦 版本与发布
 
-- 当前版本：`v1.0.0`（2026-11-24）；
+- 当前版本：`v1.0.1`（2026-12-29）；
 - 每次协议、状态字段或脚本行为变化单独发布版本；
 - Release 附带完整 ZIP、单文件脚本和 `SHA256SUMS.txt`；
 - 公开包不包含 Token、Cookie、JWT、报告或运行日志。

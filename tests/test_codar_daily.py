@@ -103,7 +103,7 @@ class CodarDailyTests(unittest.TestCase):
         self.assertEqual({"username": "alice"}, call["json"])
         self.assertEqual("Bearer " + self.token, call["headers"]["Authorization"])
         self.assertEqual("application/json", call["headers"]["Content-Type"])
-        self.assertEqual("node", call["headers"]["User-Agent"])
+        self.assertEqual("Go-http-client/2.0", call["headers"]["User-Agent"])
         self.assertTrue(session.closed)
 
     def test_claim_requires_post_claim_server_status(self):
@@ -631,6 +631,10 @@ class CodarDailyTests(unittest.TestCase):
             if call["url"].endswith(MODULE.ACTIVITY_INVITE_MODEL_CLAIM_PATH)
         )
         self.assertEqual(invite_call["json"], {"activity_id": "inv-9"})
+        # 账号面（kuaipaper）用 Go-http-client/2.0，活动面（claw 网关）用 1.1
+        self.assertEqual("Go-http-client/1.1", invite_call["headers"]["User-Agent"])
+        status_call = session.calls[0]
+        self.assertEqual("Go-http-client/2.0", status_call["headers"]["User-Agent"])
 
 
 if __name__ == "__main__":
